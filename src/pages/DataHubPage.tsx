@@ -189,7 +189,11 @@ export const DataHubPage: React.FC = () => {
                 ✓ {sc.cleanedRows.toLocaleString()} Staff Loaded
               </p>
               <p className="text-[11px] text-[#425466] dark:text-slate-400">
-                {dataset.sourceType === 'demo' ? 'Built-in sample team' : 'From your uploaded file'}
+                {dataset.sourceType === 'demo'
+                  ? 'Built-in sample team'
+                  : dataset.filename === 'default-data.xlsx'
+                    ? 'Loaded automatically from default-data.xlsx'
+                    : 'From your uploaded file'}
               </p>
             </div>
           </div>
@@ -375,14 +379,14 @@ export const DataHubPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Setting 3: Reset to Demo Data */}
+        {/* Setting 3: Reset to Default Data */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-sm font-semibold text-[#0A2540] dark:text-white">
-              3. Reset to Demo Data
+              3. Reset to Default Data
             </p>
             <p className="text-xs text-[#425466] dark:text-slate-400 mt-0.5">
-              Clear any uploaded spreadsheet and restore the built-in 512 Hay Recruitment sample team.
+              Clear any uploaded spreadsheet and reload the default team workbook.
             </p>
           </div>
           <button
@@ -391,7 +395,7 @@ export const DataHubPage: React.FC = () => {
             className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold border border-[#E2E8F0] dark:border-[#1E3A5F] text-[#0A2540] dark:text-slate-100 hover:border-[#E11D48] hover:text-[#E11D48] dark:hover:text-[#FB7185] cursor-pointer self-start sm:self-auto whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset to Demo Data</span>
+            <span>Reset to Default Data</span>
           </button>
         </div>
       </section>

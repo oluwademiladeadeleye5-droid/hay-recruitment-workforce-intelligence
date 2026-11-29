@@ -538,6 +538,121 @@ export function cleanAndEngineerRows(
   };
 }
 
+export function parseExcelBuffer(
+  buffer: ArrayBuffer,
+  thresholds: HRAlertThresholds
+): {
+  rawRows: RawEmployeeRow[];
+  records: EmployeeRecord[];
+  scorecard: DataQualityScorecard;
+  definitions: StatusDefinition[] | null;
+} {
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
+  const sheetNames = workbook.SheetNames;
+
+  // 1. Detect primary Employee_Monitoring sheet (or sheet containing Employee ID)
+  let primarySheetName =
+    sheetNames.find((name) => normKey(name) === 'employeemonitoring') ||
+    sheetNames.find((name) => normKey(name).includes('employee')) ||
+    '';
+
+  if (!primarySheetName) {
+    for (const name of sheetNames) {
+      const sheet = workbook.Sheets[name];
+      const preview = XLSX.utils.sheet_to_json<RawEmployeeRow>(sheet, { defval: '' });
+      if (preview.length > 0) {
+        const keys = Object.keys(preview[0]).map(normKey);
+        if (keys.some((k) => k === 'employeeid' || k === 'empid')) {
+          primarySheetName = name;
+          break;
+        }
+      }
+    }
+  }
+  if (!primarySheetName) {
+    primarySheetName = sheetNames[0];
+  }
+
+  const primarySheet = workbook.Sheets[primarySheetName];
+  const rawRows = XLSX.utils.sheet_to_json<RawEmployeeRow>(primarySheet, { defval: '' });
+
+  // 2. Detect optional Status_Definitions sheet
+  const defSheetName =
+    sheetNames.find((name) => normKey(name) === 'statusdefinitions') ||
+    sheetNames.find(
+      (name) => normKey(name).includes('definition') || normKey(name).includes('glossary')
+    );
+
+  let definitions: StatusDefinition[] | null = null;
+  if (defSheetName) {
+    const defSheet = workbook.Sheets[defSheetName];
+    const defRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(defSheet, { defval: '' });
+    const parsedDefs: StatusDefinition[] = [];
+    defRows.forEach((r) => {
+      const keys = Object.keys(r);
+      const fieldKey =
+        keys.find(
+          (k) =>
+            normKey(k).includes('field') ||
+            normKey(k).includes('term') ||
+            normKey(k).includes('metric')
+        ) || keys[0];
+      const defKey =
+        keys.find(
+          (k) =>
+            normKey(k).includes('def') ||
+            normKey(k).includes('desc') ||
+            normKey(k).includes('meaning')
+        ) || keys[1];
+      const field = cleanStr(r[fieldKey]);
+      const definition = cleanStr(r[defKey]);
+      if (field && definition) {
+        parsedDefs.push({ field, definition });
+      }
+    });
+    if (parsedDefs.length > 0) {
+      definitions = parsedDefs;
+    }
+  }
+
+  const { records, scorecard } = cleanAndEngineerRows(rawRows, {
+    thresholds,
+    detectedSheets: sheetNames,
+    primarySheetUsed: primarySheetName,
+    definitionsSheetFound: Boolean(definitions && definitions.length > 0),
+  });
+
+  return { rawRows, records, scorecard, definitions };
+}
+
+export async function fetchDefaultExcelDataset(
+  thresholds: HRAlertThresholds,
+  url = '/default-data.xlsx'
+): Promise<{
+  rawRows: RawEmployeeRow[];
+  records: EmployeeRecord[];
+  scorecard: DataQualityScorecard;
+  definitions: StatusDefinition[] | null;
+}> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch ${url} (HTTP ${res.status})`);
+  }
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/html')) {
+    throw new Error(`Unexpected HTML response when fetching ${url}`);
+  }
+  const buffer = await res.arrayBuffer();
+  if (buffer.byteLength === 0) {
+    throw new Error(`Empty workbook returned from ${url}`);
+  }
+  const parsed = parseExcelBuffer(buffer, thresholds);
+  if (parsed.records.length === 0) {
+    throw new Error(`No staff rows found in ${url}`);
+  }
+  return parsed;
+}
+
 export async function parseUploadedFile(
   file: File,
   thresholds: HRAlertThresholds
@@ -551,68 +666,7 @@ export async function parseUploadedFile(
 
   if (ext === 'xlsx' || ext === 'xls') {
     const buffer = await file.arrayBuffer();
-    const workbook = XLSX.read(buffer, { type: 'array', cellDates: false });
-    const sheetNames = workbook.SheetNames;
-
-    // 1. Detect primary Employee_Monitoring sheet (or sheet containing Employee ID)
-    let primarySheetName =
-      sheetNames.find((name) => normKey(name) === 'employeemonitoring') ||
-      sheetNames.find((name) => normKey(name).includes('employee')) ||
-      '';
-
-    if (!primarySheetName) {
-      for (const name of sheetNames) {
-        const sheet = workbook.Sheets[name];
-        const preview = XLSX.utils.sheet_to_json<RawEmployeeRow>(sheet, { defval: '' });
-        if (preview.length > 0) {
-          const keys = Object.keys(preview[0]).map(normKey);
-          if (keys.some((k) => k === 'employeeid' || k === 'empid')) {
-            primarySheetName = name;
-            break;
-          }
-        }
-      }
-    }
-    if (!primarySheetName) {
-      primarySheetName = sheetNames[0];
-    }
-
-    const primarySheet = workbook.Sheets[primarySheetName];
-    const rawRows = XLSX.utils.sheet_to_json<RawEmployeeRow>(primarySheet, { defval: '' });
-
-    // 2. Detect optional Status_Definitions sheet
-    const defSheetName =
-      sheetNames.find((name) => normKey(name) === 'statusdefinitions') ||
-      sheetNames.find((name) => normKey(name).includes('definition') || normKey(name).includes('glossary'));
-
-    let definitions: StatusDefinition[] | null = null;
-    if (defSheetName) {
-      const defSheet = workbook.Sheets[defSheetName];
-      const defRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(defSheet, { defval: '' });
-      const parsedDefs: StatusDefinition[] = [];
-      defRows.forEach((r) => {
-        const keys = Object.keys(r);
-        const fieldKey = keys.find((k) => normKey(k).includes('field') || normKey(k).includes('term') || normKey(k).includes('metric')) || keys[0];
-        const defKey = keys.find((k) => normKey(k).includes('def') || normKey(k).includes('desc') || normKey(k).includes('meaning')) || keys[1];
-        const field = cleanStr(r[fieldKey]);
-        const definition = cleanStr(r[defKey]);
-        if (field && definition) {
-          parsedDefs.push({ field, definition });
-        }
-      });
-      if (parsedDefs.length > 0) {
-        definitions = parsedDefs;
-      }
-    }
-
-    const { records, scorecard } = cleanAndEngineerRows(rawRows, {
-      thresholds,
-      detectedSheets: sheetNames,
-      primarySheetUsed: primarySheetName,
-      definitionsSheetFound: Boolean(definitions && definitions.length > 0),
-    });
-
-    return { rawRows, records, scorecard, definitions };
+    return parseExcelBuffer(buffer, thresholds);
   }
 
   if (ext === 'csv') {

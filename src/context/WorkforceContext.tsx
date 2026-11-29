@@ -11,7 +11,11 @@ import {
   StatusDefinition,
 } from '../types/workforce';
 import { buildDemoDataset, DEFAULT_STATUS_DEFINITIONS } from '../data/demoDataset';
-import { parseUploadedFile, recalculateRiskScores } from '../utils/dataEngine';
+import {
+  fetchDefaultExcelDataset,
+  parseUploadedFile,
+  recalculateRiskScores,
+} from '../utils/dataEngine';
 import {
   applyCrossFilters,
   computeBusinessInsights,
@@ -175,9 +179,34 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           const recalculated = recalculateRiskScores(normalizedReasons, loadedSettings.thresholds);
           setDataset({ ...loadedDataset, records: recalculated });
         } else {
-          const demo = buildDemoDataset();
-          const recalculated = recalculateRiskScores(demo.records, loadedSettings.thresholds);
-          setDataset({ ...demo, records: recalculated });
+          try {
+            const { rawRows, records, scorecard, definitions: parsedDefs } =
+              await fetchDefaultExcelDataset(loadedSettings.thresholds);
+            if (!active) return;
+
+            const defaultPayload: ActiveDatasetPayload = {
+              id: 'default-data-xlsx',
+              sourceType: 'uploaded',
+              filename: 'default-data.xlsx',
+              uploadedAt: new Date().toISOString(),
+              rawRows,
+              records,
+              qualityScorecard: scorecard,
+            };
+
+            await savePersistedDataset(defaultPayload);
+            setDataset(defaultPayload);
+
+            if (parsedDefs && parsedDefs.length > 0) {
+              await saveStatusDefinitions(parsedDefs);
+              setDefinitions(parsedDefs);
+            }
+          } catch {
+            if (!active) return;
+            const demo = buildDemoDataset();
+            const recalculated = recalculateRiskScores(demo.records, loadedSettings.thresholds);
+            setDataset({ ...demo, records: recalculated });
+          }
         }
 
         try {
@@ -326,17 +355,45 @@ export const WorkforceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const resetToDemoDataset = useCallback(async () => {
     await clearPersistedDataset();
-    await saveStatusDefinitions(DEFAULT_STATUS_DEFINITIONS);
-    const demo = buildDemoDataset();
-    const recalculated = recalculateRiskScores(demo.records, settings.thresholds);
-    setDataset({ ...demo, records: recalculated });
-    setDefinitions(DEFAULT_STATUS_DEFINITIONS);
     setFilters(EMPTY_FILTERS);
-    pushToast({
-      type: 'info',
-      title: 'Demo data restored',
-      detail: '512 sample Hay Recruitment staff loaded.',
-    });
+
+    try {
+      const { rawRows, records, scorecard, definitions: parsedDefs } =
+        await fetchDefaultExcelDataset(settings.thresholds);
+      const defaultPayload: ActiveDatasetPayload = {
+        id: 'default-data-xlsx',
+        sourceType: 'uploaded',
+        filename: 'default-data.xlsx',
+        uploadedAt: new Date().toISOString(),
+        rawRows,
+        records,
+        qualityScorecard: scorecard,
+      };
+      await savePersistedDataset(defaultPayload);
+      setDataset(defaultPayload);
+
+      const nextDefs =
+        parsedDefs && parsedDefs.length > 0 ? parsedDefs : DEFAULT_STATUS_DEFINITIONS;
+      await saveStatusDefinitions(nextDefs);
+      setDefinitions(nextDefs);
+
+      pushToast({
+        type: 'info',
+        title: 'Default workbook restored',
+        detail: `${records.length} Hay Recruitment staff loaded from default-data.xlsx.`,
+      });
+    } catch {
+      await saveStatusDefinitions(DEFAULT_STATUS_DEFINITIONS);
+      const demo = buildDemoDataset();
+      const recalculated = recalculateRiskScores(demo.records, settings.thresholds);
+      setDataset({ ...demo, records: recalculated });
+      setDefinitions(DEFAULT_STATUS_DEFINITIONS);
+      pushToast({
+        type: 'info',
+        title: 'Default data restored',
+        detail: '512 sample Hay Recruitment staff loaded.',
+      });
+    }
   }, [pushToast, settings.thresholds]);
 
   const updateSettings = useCallback(
